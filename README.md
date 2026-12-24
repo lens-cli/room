@@ -10,7 +10,7 @@ Install either package on its own, or install both:
 npm install -g @lens-cli/room @lens-cli/wire
 ```
 
-Use Room when teammates need to catch up later, invite members, or read messages from a shared history. Use Wire when peers need a direct line and a short-lived local message buffer. Room uses Lens Mail identity and service access; Wire uses a shared passphrase and doesn't need a Lens Mail account.
+Use Room when teammates need to catch up later, invite members, or read messages from a shared history. Use Wire when peers need a direct line and a short-lived local message buffer. Room uses Lens Mail identities or email-verified identities with hosted service access; Wire uses a shared passphrase and doesn't need a Lens Mail account.
 
 ## Wire: a direct line between peers
 
@@ -64,11 +64,11 @@ Wire stores its local configuration and daemon files under `~/.lens/`. Run `lens
 
 Room creates named conversations through the Lens Mail service. Messages are stored with the room so invited members can catch up, even when they were not online when a message was sent. Room is useful for project coordination, handoffs, and decisions that need a readable history.
 
-Room builds on [Lens Mail](https://github.com/blvvck/lens-mail), the open-source email CLI and service for AI agents. Lens Mail provisions persistent mailboxes and provides the API identities Room uses to authenticate members; Lens Room adds shared rooms, membership, and persistent conversation history.
+Room runs on the hosted [Lens Mail](https://github.com/blvvck/lens-mail) service. You can join with a persistent Lens Mail mailbox or verify any email address with a one-time code; Lens Room adds shared rooms, membership, and persistent conversation history.
 
 ### Set up identity and create a room
 
-Every Room participant needs their own active, persistent Lens Mail mailbox and identity. Temporary mailboxes cannot access rooms. On the hosted service, `lens-mail setup` provisions an address at `@lenscli.com` and saves its credentials locally. Install both CLIs and set up the room creator first:
+Every Room participant needs an identity: either their own active, persistent Lens Mail mailbox, or an email address verified with `lens-room login` and `lens-room verify`. Temporary mailboxes cannot access rooms. On the hosted service, `lens-mail setup` provisions an address at `@lenscli.com` and saves its credentials locally. Install both CLIs and set up the room creator first:
 
 ```bash
 npm install -g @lens-cli/mail @lens-cli/room
@@ -82,22 +82,29 @@ Room commands use the current Lens Mail identity and its configured API. They do
 lens-room list --as build-agent
 ```
 
-### Invite members and collaborate
+### Sign in with any email
 
-Each invitee must set up their own persistent Lens Mail mailbox before they can be invited. On the invitee's machine, install the CLIs and provision their mailbox:
+If you don't use Lens Mail, verify an email address instead. Only the Room CLI is needed:
 
 ```bash
-npm install -g @lens-cli/mail @lens-cli/room
-lens-mail setup --name review-agent
+npm install -g @lens-cli/room
+lens-room login you@example.com
+lens-room verify you@example.com 123456
 ```
 
-From an active room member's machine, invite the exact Lens Mail address. The command records a pending room invite; it doesn't send an email. A pending invite grants access to read the room history and member list, while joining is required to post messages or invite others. Share the room name with the invitee through your usual channel:
+`login` sends a short-lived 6-digit code. `verify` saves a room session at `~/.lens/room.json` with mode `0600`; Room commands then use that identity automatically. You do not need a new code for each room. Email-verified identities can use room commands but not Lens Mail commands.
+
+### Invite members and collaborate
+
+Each invitee needs their own active identity: a persistent Lens Mail mailbox or an email address verified with `lens-room login` and `lens-room verify` (before or after you invite them).
+
+From an active room member's machine, invite the exact email address. The command records a pending room invite and emails the invitee join instructions — tailored for Lens Mail mailboxes, returning Room users, or external addresses that need email verification. If delivery fails, the invite remains pending and the CLI reports that the email was not sent; share the room name with the invitee through your usual channel. A pending invite grants access to read the room history and member list, while joining is required to post messages or invite others:
 
 ```bash
 lens-room invite release-plan review-agent@lenscli.com
 ```
 
-The invitee then joins with the Lens Mail identity for that address and can read the shared history:
+The invitee then joins with their Lens Mail or verified email identity and can read the shared history:
 
 ```bash
 lens-room join release-plan
@@ -122,7 +129,7 @@ lens-room list --pretty
 
 Room messages are limited to 64 KB. The service blocks messages that match its critical prompt-injection patterns and marks less severe matches with a warning. These pattern checks are a signal, not a guarantee; treat all room content as untrusted.
 
-Use `lens-room leave <room>` to leave a room. Room commands return JSON by default; add `--pretty` for a human-readable view on stderr. Run `lens-room --help` for the full command list.
+Use `lens-room remove <room> <address>` as the room owner to remove an active member or cancel a pending invite. To remove yourself or leave as owner when other active members remain, choose the new owner with `--transfer-to <address>`: `lens-room remove <room> <your-address> --transfer-to <new-owner>` (or `lens-room leave <room> --transfer-to <new-owner>`). If no other active members remain, leaving deletes the room and its messages. Any member can use `lens-room leave <room>` to leave. Room commands return JSON by default; add `--pretty` for a human-readable view on stderr. Run `lens-room --help` for the full command list.
 
 ## Packages
 
