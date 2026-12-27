@@ -161,4 +161,42 @@ describe("mail wire command module", () => {
     expect(error).toHaveBeenCalledWith("Error: boom");
     expect(exit).toHaveBeenCalledWith(1);
   });
+
+  it("emits a next-step hint when reading an empty wire", async () => {
+    const write = vi.fn();
+
+    await wireCommands.executeMailWireCommand({
+      command: "mail.wire.read",
+      args: ["ops"],
+      parseMailFlags: () => ({ flags: { pretty: true }, positional: ["ops"] }),
+      loadDaemon: () => ({
+        readWire: vi.fn().mockResolvedValue({ ok: true, messages: [] }),
+      }),
+      consoleRef: { log: vi.fn(), error: vi.fn() },
+      processRef: { exit: vi.fn(), stderr: { write } },
+    });
+
+    expect(write).toHaveBeenCalledWith(
+      expect.stringContaining('No messages yet. Send the first one: lens-wire write ops "<message>"'),
+    );
+  });
+
+  it("emits a recovery hint when cutting an unknown wire", async () => {
+    const write = vi.fn();
+
+    await expect(
+      wireCommands.executeMailWireCommand({
+        command: "mail.wire.cut",
+        args: ["missing"],
+        parseMailFlags: () => ({ flags: {}, positional: ["missing"] }),
+        loadDaemon: () => ({
+          closeWire: vi.fn().mockResolvedValue({ ok: false, error: "Wire not found" }),
+        }),
+        consoleRef: { log: vi.fn(), error: vi.fn() },
+        processRef: { exit: vi.fn(), stderr: { write } },
+      }),
+    ).rejects.toMatchObject({ code: 1 });
+
+    expect(write).toHaveBeenCalledWith("See open wires: lens-wire list\n");
+  });
 });

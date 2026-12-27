@@ -113,6 +113,14 @@ function relativeTime(isoDate, deps) {
   return `${Math.floor(diff / 86400)}d ago`;
 }
 
+function emitHint(deps, message) {
+  deps.processRef.stderr.write(`${message}\n`);
+}
+
+function joinHint(name) {
+  return `Peers join with the same name and passphrase: LENS_WIRE_PASS=<passphrase> lens-wire open ${name}`;
+}
+
 async function runWireOpen(args, deps) {
   const { flags, positional } = deps.parseMailFlags(args);
   const name = positional[0];
@@ -132,18 +140,21 @@ async function runWireOpen(args, deps) {
   if (!passphrase) {
     if (!deps.processRef.stdin?.isTTY) {
       deps.consoleRef.error("Error: No passphrase. Set LENS_WIRE_PASS or provide as argument.");
+      emitHint(deps, `Next: LENS_WIRE_PASS=<passphrase-8+chars> lens-wire open ${name}`);
       throw new MailWireExit(5);
     }
     const prompt = deps.prompt || ((question) => defaultPrompt(question, deps));
     passphrase = await prompt("Passphrase: ");
     if (!passphrase) {
       deps.consoleRef.error("Error: Passphrase is required");
+      emitHint(deps, `Next: LENS_WIRE_PASS=<passphrase-8+chars> lens-wire open ${name}`);
       throw new MailWireExit(5);
     }
   }
 
   if (passphrase.length < 8) {
     deps.consoleRef.error("Error: Passphrase must be at least 8 characters");
+    emitHint(deps, `Try a longer passphrase (12+ chars recommended): LENS_WIRE_PASS=<passphrase> lens-wire open ${name}`);
     throw new MailWireExit(5);
   }
   if (passphrase.length < 12) {
@@ -155,6 +166,7 @@ async function runWireOpen(args, deps) {
     const result = await daemon.openWire(name, passphrase);
     if (!result.ok) {
       deps.consoleRef.error(`Error: ${result.error || "Failed to open wire"}`);
+      emitHint(deps, `If the wire is already open with another passphrase, reset it: lens-wire cut ${name} (or check: lens-wire list)`);
       throw new MailWireExit(1);
     }
     if (flags.pretty) {
@@ -163,9 +175,11 @@ async function runWireOpen(args, deps) {
     } else {
       deps.consoleRef.log(JSON.stringify(result, null, 2));
     }
+    emitHint(deps, `Next: lens-wire write ${name} "<message>" (${joinHint(name)})`);
   } catch (error) {
     if (error instanceof MailWireExit) throw error;
     deps.consoleRef.error(`Error: ${error.message}`);
+    emitHint(deps, "Next: lens-wire daemon status (check the wire daemon, then retry)");
     throw new MailWireExit(3);
   }
 }
@@ -185,6 +199,7 @@ async function runWireWrite(args, deps) {
     const result = await daemon.writeWire(name, content, flags.type || "text");
     if (!result.ok) {
       deps.consoleRef.error(`Error: ${result.error || "Failed to send message"}`);
+      emitHint(deps, `Make sure the wire is open first: lens-wire open ${name} (or list: lens-wire list)`);
       throw new MailWireExit(1);
     }
     if (flags.pretty) {
@@ -192,9 +207,14 @@ async function runWireWrite(args, deps) {
     } else {
       deps.consoleRef.log(JSON.stringify(result, null, 2));
     }
+    if ((result.peers_sent || 0) === 0) {
+      emitHint(deps, `No peers connected yet. ${joinHint(name)}`);
+    }
+    emitHint(deps, `Next: lens-wire read ${name} (or check who is connected: lens-wire peers ${name})`);
   } catch (error) {
     if (error instanceof MailWireExit) throw error;
     deps.consoleRef.error(`Error: ${error.message}`);
+    emitHint(deps, "Next: lens-wire daemon status (check the wire daemon, then retry)");
     throw new MailWireExit(3);
   }
 }
@@ -261,11 +281,12 @@ async function runWireRead(args, deps) {
     const result = await daemon.readWire(name, flags.last ? parseInt(flags.last, 10) : undefined);
     if (!result.ok) {
       deps.consoleRef.error(`Error: ${result.error || "Failed to read wire"}`);
+      emitHint(deps, `Open the wire first: LENS_WIRE_PASS=<passphrase> lens-wire open ${name} (or list: lens-wire list)`);
       throw new MailWireExit(1);
     }
 
+    const messages = result.messages || [];
     if (flags.pretty) {
-      const messages = result.messages || [];
       deps.processRef.stderr.write(`Wire "${name}" — ${messages.length} messages\n\n`);
       if (messages.length === 0) {
         deps.processRef.stderr.write("  (no messages)\n");
@@ -282,9 +303,15 @@ async function runWireRead(args, deps) {
     } else {
       deps.consoleRef.log(JSON.stringify(result, null, 2));
     }
+    if (messages.length === 0) {
+      emitHint(deps, `No messages yet. Send the first one: lens-wire write ${name} "<message>" (${joinHint(name)})`);
+    } else {
+      emitHint(deps, `Next: lens-wire write ${name} "<message>" (or follow live: lens-wire read ${name} --live)`);
+    }
   } catch (error) {
     if (error instanceof MailWireExit) throw error;
     deps.consoleRef.error(`Error: ${error.message}`);
+    emitHint(deps, "Next: lens-wire daemon status (check the wire daemon, then retry)");
     throw new MailWireExit(3);
   }
 }
@@ -302,10 +329,11 @@ async function runWirePeers(args, deps) {
     const result = await daemon.getWirePeers(name);
     if (!result.ok) {
       deps.consoleRef.error(`Error: ${result.error || "Failed to get peers"}`);
+      emitHint(deps, `Open the wire first: LENS_WIRE_PASS=<passphrase> lens-wire open ${name} (or list: lens-wire list)`);
       throw new MailWireExit(1);
     }
+    const peers = result.peers || [];
     if (flags.pretty) {
-      const peers = result.peers || [];
       deps.processRef.stderr.write(`Wire "${name}" — ${peers.length} peers\n\n`);
       if (peers.length === 0) {
         deps.processRef.stderr.write("  (no peers connected)\n");
@@ -322,9 +350,15 @@ async function runWirePeers(args, deps) {
     } else {
       deps.consoleRef.log(JSON.stringify(result, null, 2));
     }
+    if (peers.length === 0) {
+      emitHint(deps, `No peers connected yet. ${joinHint(name)}`);
+    } else {
+      emitHint(deps, `Next: lens-wire write ${name} "<message>" (or read: lens-wire read ${name})`);
+    }
   } catch (error) {
     if (error instanceof MailWireExit) throw error;
     deps.consoleRef.error(`Error: ${error.message}`);
+    emitHint(deps, "Next: lens-wire daemon status (check the wire daemon, then retry)");
     throw new MailWireExit(3);
   }
 }
@@ -336,10 +370,11 @@ async function runWireList(args, deps) {
     const result = await daemon.listWires();
     if (!result.ok) {
       deps.consoleRef.error(`Error: ${result.error || "Failed to list wires"}`);
+      emitHint(deps, "Next: lens-wire daemon status (or open one: LENS_WIRE_PASS=<passphrase> lens-wire open <name>)");
       throw new MailWireExit(1);
     }
+    const wires = result.wires || [];
     if (flags.pretty) {
-      const wires = result.wires || [];
       deps.processRef.stderr.write(`Active wires: ${wires.length}\n\n`);
       if (wires.length === 0) {
         deps.processRef.stderr.write("  (no active wires)\n");
@@ -358,6 +393,12 @@ async function runWireList(args, deps) {
     } else {
       deps.consoleRef.log(JSON.stringify(result, null, 2));
     }
+    if (wires.length === 0) {
+      emitHint(deps, "No active wires. Open one: LENS_WIRE_PASS=<passphrase> lens-wire open <name>");
+    } else {
+      const first = wires[0].name || "<name>";
+      emitHint(deps, `Next: lens-wire read ${first} (or write: lens-wire write ${first} "<message>")`);
+    }
   } catch (error) {
     if (error.message && error.message.includes("Daemon not running")) {
       if (flags.pretty) {
@@ -365,10 +406,12 @@ async function runWireList(args, deps) {
       } else {
         deps.consoleRef.log(JSON.stringify({ ok: true, wires: [] }));
       }
+      emitHint(deps, "No wires yet. The daemon starts on first use: LENS_WIRE_PASS=<passphrase> lens-wire open <name>");
       return;
     }
     if (error instanceof MailWireExit) throw error;
     deps.consoleRef.error(`Error: ${error.message}`);
+    emitHint(deps, "Next: lens-wire daemon status (check the wire daemon, then retry)");
     throw new MailWireExit(3);
   }
 }
@@ -392,12 +435,14 @@ async function runWireCut(args, deps) {
       } else {
         deps.consoleRef.log(JSON.stringify(result, null, 2));
       }
+      emitHint(deps, "Next: lens-wire list (or open a new wire: LENS_WIRE_PASS=<passphrase> lens-wire open <name>)");
       return;
     }
 
     const result = await daemon.closeWire(name);
     if (!result.ok) {
       deps.consoleRef.error(`Error: ${result.error || "Failed to close wire"}`);
+      emitHint(deps, `See open wires: lens-wire list`);
       throw new MailWireExit(1);
     }
     if (flags.pretty) {
@@ -405,9 +450,11 @@ async function runWireCut(args, deps) {
     } else {
       deps.consoleRef.log(JSON.stringify(result, null, 2));
     }
+    emitHint(deps, `Next: lens-wire list (or reopen: LENS_WIRE_PASS=<passphrase> lens-wire open ${name})`);
   } catch (error) {
     if (error instanceof MailWireExit) throw error;
     deps.consoleRef.error(`Error: ${error.message}`);
+    emitHint(deps, "Next: lens-wire daemon status (check the wire daemon, then retry)");
     throw new MailWireExit(3);
   }
 }
@@ -425,6 +472,7 @@ async function runDaemon(args, command, deps) {
         await daemon.startDaemon();
         deps.processRef.stderr.write("Daemon started\n");
       }
+      emitHint(deps, "Next: lens-wire list (or open one: LENS_WIRE_PASS=<passphrase> lens-wire open <name>)");
       return;
     }
 
@@ -432,9 +480,11 @@ async function runDaemon(args, command, deps) {
       try {
         await daemon.stopDaemon();
         deps.processRef.stderr.write("Daemon stopped\n");
+        emitHint(deps, "Restart with: lens-wire daemon start (it also starts automatically on lens-wire open)");
       } catch (error) {
         if (error.message && error.message.includes("Daemon not running")) {
           deps.processRef.stderr.write("Daemon not running\n");
+          emitHint(deps, "Start it with: lens-wire daemon start");
         } else {
           throw error;
         }
@@ -455,6 +505,11 @@ async function runDaemon(args, command, deps) {
         }
       } else {
         deps.consoleRef.log(JSON.stringify(result, null, 2));
+      }
+      if (!result.running && result.running !== undefined) {
+        emitHint(deps, "Daemon is not running. Start it with: lens-wire daemon start (or it starts on first lens-wire open)");
+      } else {
+        emitHint(deps, "Next: lens-wire list (or open one: LENS_WIRE_PASS=<passphrase> lens-wire open <name>)");
       }
       return;
     }
@@ -477,6 +532,7 @@ async function runDaemon(args, command, deps) {
         }
       } catch {
         deps.processRef.stderr.write("No daemon logs found\n");
+        emitHint(deps, "Start the daemon with: lens-wire daemon start");
       }
       return;
     }
@@ -487,6 +543,7 @@ async function runDaemon(args, command, deps) {
   } catch (error) {
     if (error instanceof MailDaemonExit) throw error;
     deps.consoleRef.error(`Error: ${error.message}`);
+    emitHint(deps, "Next: lens-wire daemon status");
     throw new MailDaemonExit(3);
   }
 }
