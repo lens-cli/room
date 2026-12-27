@@ -556,7 +556,7 @@ async function runDaemon(args, command, deps) {
     }
 
     deps.consoleRef.error(`Unknown daemon command: ${subCmd}`);
-    deps.consoleRef.error("Usage: lens mail.daemon [start|stop|status|logs]");
+    deps.consoleRef.error("Usage: lens-wire daemon [start|stop|status|logs]");
     emitHint(deps, "Run: lens-wire daemon status (or lens-wire --help)");
     throw new MailDaemonExit(5);
   } catch (error) {
