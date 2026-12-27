@@ -74,8 +74,27 @@ function saveRoomSession(deps, address, apiKey) {
   );
 }
 
+const hintState = new WeakMap();
+
 function emitHint(deps, message) {
+  if (!message) return;
+  hintState.set(deps.processRef, true);
   deps.processRef.stderr.write(`${message}\n`);
+}
+
+function emitMissingHint(deps, code) {
+  if (hintState.get(deps.processRef)) return;
+  if (code === 2) {
+    emitHint(deps, "Next: lens-room login <email>, then lens-room verify <email> <code> (or lens-mail setup --name <name>)");
+  } else if (code === 4) {
+    emitHint(deps, "Wait for the retry window, then rerun the same command.");
+  } else if (code === 5) {
+    emitHint(deps, "Check the Usage line above and retry. Run: lens-room --help (all commands)");
+  } else if (code === 1) {
+    emitHint(deps, "Next: lens-room list (see rooms you can access)");
+  } else {
+    emitHint(deps, "Check the room identity and retry: lens-room list. Run: lens-room --help for commands");
+  }
 }
 
 function resultPayload(response) {
@@ -120,30 +139,38 @@ function handleMailError(response, context, deps) {
   if (status === 401) {
     deps.consoleRef.error(`Auth error: ${message}`);
     deps.consoleRef.error("If your saved room session expired or was replaced, verify again: lens-room login <email>, then lens-room verify <email> <code>.");
+    emitHint(deps, "Next: lens-room login <email>, then lens-room verify <email> <code>");
     throw new MailRoomExit(2);
   }
   if (status === 403) {
     deps.consoleRef.error(`Permission denied: ${message}`);
+    emitHint(deps, "Check who you are with lens-room members <room>, or see rooms: lens-room list");
     throw new MailRoomExit(2);
   }
   if (status === 404) {
     deps.consoleRef.error(`Not found: ${data.error || context || "Resource not found"}`);
     deps.consoleRef.error("See rooms you can access: lens-room list");
+    emitHint(deps, "Next: lens-room list (see rooms you can access)");
     throw new MailRoomExit(1);
   }
   if (status === 429) {
     const retryAfter = data.retryAfter || "unknown";
     deps.consoleRef.error(`Rate limited. Retry in ${retryAfter}s`);
+    emitHint(deps, "Wait for the retry window, then rerun the same command.");
     throw new MailRoomExit(4);
   }
   if (status === 400 || status === 422) {
     deps.consoleRef.error(`Validation error: ${data.error || "Bad request"}`);
     if (/transfer_to/i.test(message)) {
       deps.consoleRef.error("Choose the new owner with: --transfer-to <active-member-address>");
+      emitHint(deps, "Next: lens-room members <room> (pick an active member, then retry with --transfer-to <address>)");
+    } else {
+      emitHint(deps, "Check the command arguments and retry. Run: lens-room --help (all commands)");
     }
     throw new MailRoomExit(5);
   }
   deps.consoleRef.error(`Error: HTTP ${status} — ${data.error || "Unknown error"}`);
+  emitHint(deps, "Next: lens-room list (or retry); run lens-room --help for commands");
   throw new MailRoomExit(3);
 }
 
@@ -209,6 +236,9 @@ async function runList(args, deps) {
     }
     if (rooms.length === 0) {
       emitHint(deps, "No rooms yet. Create one: lens-room open <name> — or join one: lens-room join <room>");
+    } else {
+      const firstRoom = rooms[0].name || "<room>";
+      emitHint(deps, `Next: lens-room read ${firstRoom} --last 20 (or write: lens-room write ${firstRoom} "<message>")`);
     }
   } catch (err) {
     if (err instanceof MailRoomExit) throw err;
@@ -311,6 +341,7 @@ async function runWrite(args, deps) {
       } else {
         deps.consoleRef.log(JSON.stringify(response.data, null, 2));
       }
+      emitHint(deps, `Next: lens-room read ${room} (or see who's here: lens-room members ${room})`);
       return;
     }
     handleMailError(response, `write to ${room}`, deps);
@@ -366,6 +397,8 @@ async function runRead(args, deps) {
     }
     if (messages.length === 0) {
       emitHint(deps, `No messages yet. Post the first one: lens-room write ${room} "<message>"`);
+    } else {
+      emitHint(deps, `Next: lens-room write ${room} "<message>" (or read new messages with: lens-room read ${room} --after <seq>)`);
     }
   } catch (err) {
     if (err instanceof MailRoomExit) throw err;
@@ -408,8 +441,12 @@ async function runMembers(args, deps) {
     } else {
       deps.consoleRef.log(JSON.stringify(result, null, 2));
     }
-    if (members.some((member) => member.status === "invited")) {
+    if (members.length === 0) {
+      emitHint(deps, `No members yet. Invite someone: lens-room invite ${room} <address>`);
+    } else if (members.some((member) => member.status === "invited")) {
       emitHint(deps, `Pending invitees must join before posting: lens-room join ${room}`);
+    } else {
+      emitHint(deps, `Next: lens-room invite ${room} <address> (or write: lens-room write ${room} "<message>")`);
     }
   } catch (err) {
     if (err instanceof MailRoomExit) throw err;
@@ -435,6 +472,7 @@ async function runLogin(args, deps) {
       } else {
         deps.consoleRef.log(JSON.stringify({ ok: true, sent: true, address: email, next }, null, 2));
       }
+      emitHint(deps, `Next: ${next}`);
       return;
     }
     handleMailError(response, "room login", deps);
@@ -476,6 +514,7 @@ async function runVerify(args, deps) {
       } else {
         deps.consoleRef.log(JSON.stringify({ ok: true, address, session: sessionPath, next }, null, 2));
       }
+      emitHint(deps, `Next: lens-room list (or create: lens-room open <name>)`);
       return;
     }
     if (response.status === 400) {
@@ -483,6 +522,9 @@ async function runVerify(args, deps) {
       deps.consoleRef.error(`Verification failed: ${message}`);
       if (/invalid or expired code|too many attempts/i.test(message)) {
         deps.consoleRef.error(`Request a new code: lens-room login ${email}`);
+        emitHint(deps, `Next: lens-room login ${email} (request a fresh code)`);
+      } else {
+        emitHint(deps, `Check the email and 6-digit code, then retry: lens-room verify ${email} <code>`);
       }
       throw new MailRoomExit(5);
     }
@@ -523,8 +565,13 @@ async function runRemove(args, deps) {
         }
       } else {
         deps.consoleRef.log(JSON.stringify(response.data, null, 2));
-        if (roomDeleted) emitHint(deps, `Room "${room}" and its messages were deleted because no active members remain.`);
-        else if (transferredTo) emitHint(deps, `Ownership of room "${room}" transferred to ${transferredTo}.`);
+      }
+      if (roomDeleted) {
+        emitHint(deps, `Room "${room}" and its messages were deleted because no active members remain. Next: lens-room list`);
+      } else if (transferredTo) {
+        emitHint(deps, `Ownership of room "${room}" transferred to ${transferredTo}. Next: lens-room members ${room}`);
+      } else {
+        emitHint(deps, `Next: lens-room members ${room} (or list: lens-room list)`);
       }
       return;
     }
@@ -564,8 +611,13 @@ async function runLeave(args, deps) {
         }
       } else {
         deps.consoleRef.log(JSON.stringify(response.data || { ok: true }, null, 2));
-        if (roomDeleted) emitHint(deps, `Room "${room}" and its messages were deleted because no active members remain.`);
-        else if (transferredTo) emitHint(deps, `Ownership of room "${room}" transferred to ${transferredTo}.`);
+      }
+      if (roomDeleted) {
+        emitHint(deps, `Room "${room}" and its messages were deleted because no active members remain. Next: lens-room list`);
+      } else if (transferredTo) {
+        emitHint(deps, `Ownership of room "${room}" transferred to ${transferredTo}. Next: lens-room members ${room}`);
+      } else {
+        emitHint(deps, "Next: lens-room list (see your remaining rooms)");
       }
       return;
     }
@@ -601,10 +653,12 @@ function runMailRoomCommand({ command, args, ...overrides }) {
   return executeMailRoomCommand({ command, args, ...overrides }).catch((error) => {
     const deps = buildDependencies(overrides);
     if (error instanceof MailRoomExit) {
+      emitMissingHint(deps, error.code);
       deps.processRef.exit(error.code);
       return;
     }
     deps.consoleRef.error(`Error: ${error.message}`);
+    emitHint(deps, "Check the room identity and retry: lens-room list. Run: lens-room --help for commands");
     deps.processRef.exit(1);
   });
 }

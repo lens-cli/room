@@ -113,8 +113,23 @@ function relativeTime(isoDate, deps) {
   return `${Math.floor(diff / 86400)}d ago`;
 }
 
+const hintState = new WeakMap();
+
 function emitHint(deps, message) {
+  if (!message) return;
+  hintState.set(deps.processRef, true);
   deps.processRef.stderr.write(`${message}\n`);
+}
+
+function emitMissingHint(deps, code) {
+  if (hintState.get(deps.processRef)) return;
+  if (code === 5) {
+    emitHint(deps, "Check the Usage line above and retry. Run: lens-wire --help (all commands)");
+  } else if (code === 4) {
+    emitHint(deps, "Wait for the retry window, then rerun the same command.");
+  } else {
+    emitHint(deps, "Check the wire daemon (lens-wire daemon status) and retry. Run: lens-wire --help for commands");
+  }
 }
 
 function joinHint(name) {
@@ -237,6 +252,7 @@ async function runWireRead(args, deps) {
         const result = await daemon.readWire(name);
         if (!result.ok) {
           deps.consoleRef.error(`Error: ${result.error}`);
+          emitHint(deps, `Check the wire is open: lens-wire list (or reopen: LENS_WIRE_PASS=<passphrase> lens-wire open ${name})`);
           throw new MailWireExit(1);
         }
         const messages = result.messages || [];
@@ -258,10 +274,12 @@ async function runWireRead(args, deps) {
           await poll();
         } catch (error) {
           if (error instanceof MailWireExit) {
+            emitHint(deps, "Next: lens-wire daemon status (check the wire daemon, then retry)");
             deps.processRef.exit(error.code);
             return;
           }
           deps.consoleRef.error(`Error: ${error.message}`);
+          emitHint(deps, "Next: lens-wire daemon status (check the wire daemon, then retry)");
           deps.processRef.exit(1);
         }
       };
@@ -539,6 +557,7 @@ async function runDaemon(args, command, deps) {
 
     deps.consoleRef.error(`Unknown daemon command: ${subCmd}`);
     deps.consoleRef.error("Usage: lens mail.daemon [start|stop|status|logs]");
+    emitHint(deps, "Run: lens-wire daemon status (or lens-wire --help)");
     throw new MailDaemonExit(5);
   } catch (error) {
     if (error instanceof MailDaemonExit) throw error;
@@ -574,10 +593,12 @@ function runMailWireCommand({ command, args, ...overrides }) {
   return executeMailWireCommand({ command, args, ...overrides }).catch((error) => {
     const deps = buildDependencies(overrides);
     if (error instanceof MailWireExit) {
+      emitMissingHint(deps, error.code);
       deps.processRef.exit(error.code);
       return;
     }
     deps.consoleRef.error(`Error: ${error.message}`);
+    emitHint(deps, "Check the wire daemon (lens-wire daemon status) and retry. Run: lens-wire --help for commands");
     deps.processRef.exit(1);
   });
 }
@@ -586,10 +607,12 @@ function runMailDaemonCommand({ command, args, ...overrides }) {
   return executeMailDaemonCommand({ command, args, ...overrides }).catch((error) => {
     const deps = buildDependencies(overrides);
     if (error instanceof MailDaemonExit) {
+      emitMissingHint(deps, error.code);
       deps.processRef.exit(error.code);
       return;
     }
     deps.consoleRef.error(`Error: ${error.message}`);
+    emitHint(deps, "Check the wire daemon (lens-wire daemon status) and retry. Run: lens-wire --help for commands");
     deps.processRef.exit(1);
   });
 }
